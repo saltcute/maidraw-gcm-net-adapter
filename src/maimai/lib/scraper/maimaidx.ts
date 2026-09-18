@@ -12,6 +12,8 @@ import type { NetScore } from "./types";
 export type Cookie = Record<string, string>;
 
 export class MaimaiDxNetScraper {
+    protected readonly newScoreVersion: number = 26500;
+
     protected cache = new Cache("maidraw/adapter/maimaidx-net-scraper");
 
     protected readonly userAgent =
@@ -214,8 +216,6 @@ ${errorMsg}`,
         }
         return { data: charts };
     }
-
-    protected readonly newScoreVersion: number = 26000;
     public async getBest50(cookies: Record<string, string>, database: Database) {
         const promises = [];
         for (const difficulty of Object.values(Difficulty)) {
