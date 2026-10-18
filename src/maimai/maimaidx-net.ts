@@ -1,7 +1,7 @@
 import { Crypto } from "@common/crypto";
 import { AllNetMaintenanceError, FailedToDecryptError } from "@common/error";
 import { ALL_NET_MAINTENANCE, type MaintenanceSchedule } from "@common/maintenance";
-import { type Difficulty, Type } from "gcm-database/maimai";
+import { Difficulty, Type } from "gcm-database/maimai";
 import type { Database } from "gcm-database-otogedb/maimai";
 import { BaseScoreAdapter, type DataOrError, FailedToFetchError } from "maidraw";
 import { AchievementTypes, ComboLamp, type MaimaiScoreAdapter, type Score, SyncLamp } from "maidraw/maimai";
@@ -43,8 +43,18 @@ export class MaimaiDxNetAdapter extends BaseScoreAdapter implements MaimaiScoreA
     async getPlayerProfilePicture(_token: string) {
         return { err: new FailedToFetchError("maidraw.adapter.gcm-net", "profile picture", "Unsupported") };
     }
-    async getPlayerScore(_token: string, _chartIdentifier: string) {
-        return { err: new FailedToFetchError("maidraw.adapter.gcm-net", "profile picture", "Unsupported") };
+    async getPlayerScore(token: string, chartIdentifier: string): Promise<DataOrError<Record<Difficulty, Score | null>>> {
+        const { data: scores, err } = await this.getPlayerScores(token, [chartIdentifier]);
+        if (err) return { err };
+        const res = Object.fromEntries(Object.values(Difficulty).map((difficulty) => [difficulty, null])) as Record<Difficulty, Score | null>;
+        for (const score of scores) res[score.chart.difficulty] = score;
+        return { data: res };
+    }
+    async getPlayerScores(token: string, chartIdentifiers: string[]): Promise<DataOrError<Score[]>> {
+        const { data: scores, err } = await this.getAllScores(token);
+        if (err) return { err };
+        const identifiers = new Set(chartIdentifiers);
+        return { data: scores.filter((v) => v.dbChart && identifiers.has(v.dbChart.identifier)).map((v) => this.toMaidrawScore(v)) };
     }
     async getPlayerLevel50(_username: string, _level: number, _page: number, _options?: { percise: boolean }) {
         return { err: new FailedToFetchError("maidraw.adapter.gcm-net", "profile picture", "Unsupported") };
@@ -61,7 +71,10 @@ export class MaimaiDxNetAdapter extends BaseScoreAdapter implements MaimaiScoreA
         this.database = database;
     }
 
-    async getPlayerBest50(token: string): Promise<DataOrError<{ new: Score[]; old: Score[] }>> {
+    /**
+     * Every score of the player, scraped once and shared by every method for a while.
+     */
+    private async getAllScores(token: string): Promise<DataOrError<NetScore[]>> {
         const maintenance = this.maintenanceSchedule.getCurrentWindow();
         if (maintenance) return { err: new AllNetMaintenanceError(maintenance, this.maintenanceService) };
         if (!Crypto.global) Crypto.global = await Crypto.new();
@@ -69,12 +82,20 @@ export class MaimaiDxNetAdapter extends BaseScoreAdapter implements MaimaiScoreA
         if (!decrypted) return { err: new FailedToDecryptError() };
         const { segaId, password } = decrypted;
 
-        const cached = await this.cache.get(`best50-${segaId}`);
-        if (cached) return { data: cached as { new: Score[]; old: Score[] } };
+        const cached = await this.cache.get(`all-scores-${segaId}`);
+        if (cached) return { data: cached as NetScore[] };
 
         const cookies = await this.scraper.login(segaId, password);
         if (cookies.err) return cookies;
-        const rawBest50 = await this.scraper.getBest50(cookies.data, this.database);
+        const scores = await this.scraper.getAllScores(cookies.data, this.database);
+        this.cache.put(`all-scores-${segaId}`, scores, 5 * 60 * 1000);
+        return { data: scores };
+    }
+
+    async getPlayerBest50(token: string): Promise<DataOrError<{ new: Score[]; old: Score[] }>> {
+        const { data: scores, err } = await this.getAllScores(token);
+        if (err) return { err };
+        const rawBest50 = this.scraper.splitBest50(scores);
         const b50 = {
             new: rawBest50.new
                 .map((v) => this.toMaidrawScore(v))
@@ -85,7 +106,6 @@ export class MaimaiDxNetAdapter extends BaseScoreAdapter implements MaimaiScoreA
                 .sort((a, b) => b.dxRating - a.dxRating || b.achievement - a.achievement)
                 .slice(0, 35),
         };
-        this.cache.put(`best50-${segaId}`, b50, 5 * 60 * 1000);
         return { data: b50 };
     }
 
@@ -162,7 +182,7 @@ export class MaimaiDxNetAdapter extends BaseScoreAdapter implements MaimaiScoreA
                 }
             })(),
             sync: (() => {
-                switch (score.combo) {
+                switch (score.sync) {
                     case "sync":
                         return SyncLamp.SYNC_PLAY;
                     case "fs":

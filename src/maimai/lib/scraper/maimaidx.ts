@@ -216,7 +216,10 @@ ${errorMsg}`,
         }
         return { data: charts };
     }
-    public async getBest50(cookies: Record<string, string>, database: Database) {
+    /**
+     * Every score of the player on the basic to the re:master difficulty, matched with a chart of the database when possible.
+     */
+    public async getAllScores(cookies: Record<string, string>, database: Database) {
         const promises = [];
         for (const difficulty of Object.values(Difficulty)) {
             const difficultyMap = {
@@ -269,7 +272,12 @@ ${errorMsg}`,
                 .filter((v) => !!v)
                 .flat(),
         );
-
+        return scores;
+    }
+    /**
+     * Split scores into the scores of the new and the old charts, by the version a chart was added in.
+     */
+    public splitBest50(scores: NetScore[]) {
         const newScores = scores.filter((v) => {
             if (v.dbChart) {
                 const versionNum = parseInt(v.dbChart.optionalData.gameVersion, 10);
