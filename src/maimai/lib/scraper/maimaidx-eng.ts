@@ -1,4 +1,4 @@
-import { BaseGcmError, UnknownError } from "@common/error";
+import { AllNetUnscheduledMaintenanceError, BaseGcmError, UnknownError } from "@common/error";
 import { Cache } from "@saltcute/cache";
 import * as Cheerio from "cheerio";
 import type { DataOrError } from "maidraw";
@@ -26,6 +26,9 @@ export class MaimaiDxNetEngScraper extends MaimaiDxNetScraper {
                     },
                 },
             );
+            // Outside the regular schedule, the gateway redirects the login page to a static maintenance page.
+            if (new URL(res.url).pathname.endsWith("/common_auth/maintenance.html"))
+                return { err: new AllNetUnscheduledMaintenanceError("maimaidx-eng") };
             if (!(res.status >= 200 && res.status < 300)) return { err: new UnknownError("unexpected redirection status at login.") };
 
             loginCookies = this.getSetCookie(res);

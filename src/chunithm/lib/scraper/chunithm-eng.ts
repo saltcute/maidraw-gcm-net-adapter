@@ -1,4 +1,4 @@
-import { BaseGcmError, UnknownError } from "@common/error";
+import { AllNetUnscheduledMaintenanceError, BaseGcmError, UnknownError } from "@common/error";
 import { Cache } from "@saltcute/cache";
 import * as Cheerio from "cheerio";
 import type { DataOrError } from "maidraw";
@@ -18,10 +18,6 @@ export class ChunithmNetEngScraper extends ChunithmNetScraper {
                 return { data: cached };
             }
         }
-        // Establish a game-domain session first; the SSID callback below binds to
-        // it, otherwise the callback errors with "please login again" (100001).
-        let cookies = this.getSetCookie(await this.fetch(this.url("")));
-
         const loginUrl =
             "https://lng-tgk-aime-gw.am-all.net/common_auth/login?site_id=chuniex&redirect_url=https://chunithm-net-eng.com/mobile/&back_url=https://chunithm.sega.com/";
         let gatewayCookies: Record<string, string> = {};
@@ -31,10 +27,15 @@ export class ChunithmNetEngScraper extends ChunithmNetScraper {
                     referer: undefined,
                 },
             });
+            if (new URL(res.url).pathname.endsWith("/common_auth/maintenance.html"))
+                return { err: new AllNetUnscheduledMaintenanceError("chunithm") };
             if (!(res.status >= 200 && res.status < 300)) return { err: new UnknownError("unexpected redirection status at login.") };
 
             gatewayCookies = this.getSetCookie(res);
         }
+        // Establish a game-domain session before the SSID callback below binds to
+        // it, otherwise the callback errors with "please login again" (100001).
+        let cookies = this.getSetCookie(await this.fetch(this.url("")));
         let getTokenLocation: string;
         {
             const form = new URLSearchParams();

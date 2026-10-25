@@ -15,22 +15,24 @@ export class BaseGcmError extends BaseError {
     }
 }
 
+const allNetServicesMap = {
+    default: "maimaiでらっくすNET, CHUNITHM-NET, or オンゲキ-NET",
+    "maimaidx-eng": "maimai DX NET",
+    chunithm: "CHUNITHM-NET",
+};
+export type AllNetService = keyof typeof allNetServicesMap;
+
 export class AllNetMaintenanceError extends BaseGcmError {
-    private static readonly servicesMap = {
-        default: "maimaiでらっくすNET, CHUNITHM-NET, or オンゲキ-NET",
-        "maimaidx-eng": "maimai DX NET",
-        chunithm: "CHUNITHM-NET",
-    };
     private readonly startTimestamp: number;
     private readonly endTimestamp: number;
 
     constructor(
         window: MaintenanceWindow = ALL_NET_MAINTENANCE.getCurrentOrNextWindow(),
-        private service: "default" | "maimaidx-eng" | "chunithm" = "default",
+        private service: AllNetService = "default",
     ) {
         super(
             "maintenance",
-            `The ALL.Net service is currently under scheduled maintenance. You cannot use ALL.Net services, including ${AllNetMaintenanceError.servicesMap[service]}, during the maintenance.
+            `The ALL.Net service is currently under scheduled maintenance. You cannot use ALL.Net services, including ${allNetServicesMap[service]}, during the maintenance.
 
 The maintenance period started at ${jstTimeFormatter.format(window.start)} JST (${getRelativeTime(window.start)}) and will end at ${jstTimeFormatter.format(window.end)} JST (${getRelativeTime(window.end)}).`,
         );
@@ -40,9 +42,23 @@ The maintenance period started at ${jstTimeFormatter.format(window.start)} JST (
     public getDiscordMarkdownContent() {
         const startTimestamp = this.startTimestamp;
         const endTimestamp = this.endTimestamp;
-        return `The ALL.Net service is currently under scheduled maintenance. You cannot use ALL.Net services, including ${AllNetMaintenanceError.servicesMap[this.service]}, during the maintenance. 
+        return `The ALL.Net service is currently under scheduled maintenance. You cannot use ALL.Net services, including ${allNetServicesMap[this.service]}, during the maintenance. 
 
 The maintenance period started at <t:${startTimestamp}:t> (<t:${startTimestamp}:R>), and will end at <t:${endTimestamp}:t> (<t:${endTimestamp}:R>).`;
+    }
+}
+
+export class AllNetUnscheduledMaintenanceError extends BaseGcmError {
+    constructor(private service: AllNetService = "default") {
+        super("unscheduled-maintenance", AllNetUnscheduledMaintenanceError.content(service));
+    }
+    private static content(service: AllNetService) {
+        return `The ALL.Net service is currently under unscheduled maintenance. You cannot use ALL.Net services, including ${allNetServicesMap[service]}, during the maintenance.
+
+Please refer to official announcement(s) from Sega for more information.`;
+    }
+    public getDiscordMarkdownContent() {
+        return AllNetUnscheduledMaintenanceError.content(this.service);
     }
 }
 
