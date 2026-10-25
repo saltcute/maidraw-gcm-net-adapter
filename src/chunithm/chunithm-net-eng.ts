@@ -7,7 +7,6 @@ export class ChunithmNetEngAdapter extends ChunithmNetAdapter {
     protected scraper = new ChunithmNetEngScraper();
 
     public readonly maintenanceSchedule: MaintenanceSchedule = ALL_NET_MAINTENANCE;
-    protected readonly maintenanceService: "default" | "maimaidx-eng" | "chunithm" = "default";
 
     constructor({
         name = "chunithm-net-eng-adapter",

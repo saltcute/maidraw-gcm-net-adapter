@@ -1,5 +1,5 @@
 import { Crypto } from "@common/crypto";
-import { AllNetMaintenanceError, FailedToDecryptError } from "@common/error";
+import { AllNetMaintenanceError, type AllNetService, catchNetworkError, FailedToDecryptError } from "@common/error";
 import { ALL_NET_MAINTENANCE, type MaintenanceSchedule } from "@common/maintenance";
 import { type Chart, type Difficulty, LunaticType } from "gcm-database/ongeki";
 import type { Database } from "gcm-database-otogedb/ongeki";
@@ -13,30 +13,32 @@ export class OngekiNetAdapter extends BaseScoreAdapter implements OngekiScoreAda
     protected scraper = new OngekiNetScraper();
 
     public readonly maintenanceSchedule: MaintenanceSchedule = ALL_NET_MAINTENANCE;
-    protected readonly maintenanceService: "default" | "maimaidx-eng" | "chunithm" = "default";
+    protected readonly netService: AllNetService = "ongeki";
     public get allNetMaintenanceError() {
-        return new AllNetMaintenanceError(this.maintenanceSchedule.getCurrentOrNextWindow(), this.maintenanceService);
+        return new AllNetMaintenanceError(this.maintenanceSchedule.getCurrentOrNextWindow(), this.netService);
     }
 
     async getPlayerInfo(token: string, _type: "refresh" | "classic") {
-        const maintenance = this.maintenanceSchedule.getCurrentWindow();
-        if (maintenance) return { err: new AllNetMaintenanceError(maintenance, this.maintenanceService) };
-        if (!Crypto.global) Crypto.global = await Crypto.new();
-        const decrypted = await Crypto.global.decrypt(token);
-        if (!decrypted) return { err: new FailedToDecryptError() };
-        const { segaId, password } = decrypted;
-        const cached = await this.cache.get(`profile-${segaId}`);
-        if (cached) return { data: cached as { name: string; rating: number } };
-        const cookies = await this.scraper.login(segaId, password);
-        if (cookies.err) return cookies;
-        const profile = await this.scraper.getProfile(cookies.data);
-        if (profile.err) return profile;
-        const res = {
-            name: profile.data.name,
-            rating: profile.data.rating,
-        };
-        this.cache.put(`profile-${segaId}`, res, 5 * 60 * 1000);
-        return { data: res };
+        return catchNetworkError(this.netService, async () => {
+            const maintenance = this.maintenanceSchedule.getCurrentWindow();
+            if (maintenance) return { err: new AllNetMaintenanceError(maintenance, this.netService) };
+            if (!Crypto.global) Crypto.global = await Crypto.new();
+            const decrypted = await Crypto.global.decrypt(token);
+            if (!decrypted) return { err: new FailedToDecryptError() };
+            const { segaId, password } = decrypted;
+            const cached = await this.cache.get(`profile-${segaId}`);
+            if (cached) return { data: cached as { name: string; rating: number } };
+            const cookies = await this.scraper.login(segaId, password);
+            if (cookies.err) return cookies;
+            const profile = await this.scraper.getProfile(cookies.data);
+            if (profile.err) return profile;
+            const res = {
+                name: profile.data.name,
+                rating: profile.data.rating,
+            };
+            this.cache.put(`profile-${segaId}`, res, 5 * 60 * 1000);
+            return { data: res };
+        });
     }
     async getPlayerProfilePicture(_token: string) {
         return { err: new FailedToFetchError("maidraw.adapter.gcm-net", "profile picture", "Unsupported") };
@@ -57,70 +59,74 @@ export class OngekiNetAdapter extends BaseScoreAdapter implements OngekiScoreAda
     }
 
     async getPlayerBest60(token: string): Promise<DataOrError<{ new: Score[]; old: Score[]; plat: Score[]; best: Score[] }>> {
-        const maintenance = this.maintenanceSchedule.getCurrentWindow();
-        if (maintenance) return { err: new AllNetMaintenanceError(maintenance, this.maintenanceService) };
-        if (!Crypto.global) Crypto.global = await Crypto.new();
-        const decrypted = await Crypto.global.decrypt(token);
-        if (!decrypted) return { err: new FailedToDecryptError() };
-        const { segaId, password } = decrypted;
+        return catchNetworkError(this.netService, async () => {
+            const maintenance = this.maintenanceSchedule.getCurrentWindow();
+            if (maintenance) return { err: new AllNetMaintenanceError(maintenance, this.netService) };
+            if (!Crypto.global) Crypto.global = await Crypto.new();
+            const decrypted = await Crypto.global.decrypt(token);
+            if (!decrypted) return { err: new FailedToDecryptError() };
+            const { segaId, password } = decrypted;
 
-        const cached = await this.cache.get(`best60-${segaId}`);
-        if (cached) return { data: cached as { new: Score[]; old: Score[]; plat: Score[]; best: Score[] } };
+            const cached = await this.cache.get(`best60-${segaId}`);
+            if (cached) return { data: cached as { new: Score[]; old: Score[]; plat: Score[]; best: Score[] } };
 
-        const cookies = await this.scraper.login(segaId, password);
-        if (cookies.err) return cookies;
-        const rawBest = await this.scraper.getBest(cookies.data, this.database);
-        const newScores = rawBest.new.map((v) => this.toMaidrawScore(v, "refresh")).sort(OngekiNetAdapter.byRating);
-        const oldScores = rawBest.old.map((v) => this.toMaidrawScore(v, "refresh")).sort(OngekiNetAdapter.byRating);
-        const allScores = newScores.concat(oldScores);
-        const best60 = {
-            new: newScores.slice(0, 15),
-            old: oldScores.slice(0, 50),
-            plat: allScores
-                .filter((v) => v.starRating > 0)
-                .sort(OngekiNetAdapter.byStarRating)
-                .slice(0, 50),
-            best: [...allScores].sort(OngekiNetAdapter.byRating).slice(0, 60),
-        };
-        this.cache.put(`best60-${segaId}`, best60, 5 * 60 * 1000);
-        return { data: best60 };
+            const cookies = await this.scraper.login(segaId, password);
+            if (cookies.err) return cookies;
+            const rawBest = await this.scraper.getBest(cookies.data, this.database);
+            const newScores = rawBest.new.map((v) => this.toMaidrawScore(v, "refresh")).sort(OngekiNetAdapter.byRating);
+            const oldScores = rawBest.old.map((v) => this.toMaidrawScore(v, "refresh")).sort(OngekiNetAdapter.byRating);
+            const allScores = newScores.concat(oldScores);
+            const best60 = {
+                new: newScores.slice(0, 15),
+                old: oldScores.slice(0, 50),
+                plat: allScores
+                    .filter((v) => v.starRating > 0)
+                    .sort(OngekiNetAdapter.byStarRating)
+                    .slice(0, 50),
+                best: [...allScores].sort(OngekiNetAdapter.byRating).slice(0, 60),
+            };
+            this.cache.put(`best60-${segaId}`, best60, 5 * 60 * 1000);
+            return { data: best60 };
+        });
     }
 
     async getPlayerBest55(token: string): Promise<DataOrError<{ recent: Score[]; new: Score[]; old: Score[]; best: Score[] }>> {
-        const maintenance = this.maintenanceSchedule.getCurrentWindow();
-        if (maintenance) return { err: new AllNetMaintenanceError(maintenance, this.maintenanceService) };
-        if (!Crypto.global) Crypto.global = await Crypto.new();
-        const decrypted = await Crypto.global.decrypt(token);
-        if (!decrypted) return { err: new FailedToDecryptError() };
-        const { segaId, password } = decrypted;
+        return catchNetworkError(this.netService, async () => {
+            const maintenance = this.maintenanceSchedule.getCurrentWindow();
+            if (maintenance) return { err: new AllNetMaintenanceError(maintenance, this.netService) };
+            if (!Crypto.global) Crypto.global = await Crypto.new();
+            const decrypted = await Crypto.global.decrypt(token);
+            if (!decrypted) return { err: new FailedToDecryptError() };
+            const { segaId, password } = decrypted;
 
-        const cached = await this.cache.get(`best55-${segaId}`);
-        if (cached) return { data: cached as { recent: Score[]; new: Score[]; old: Score[]; best: Score[] } };
+            const cached = await this.cache.get(`best55-${segaId}`);
+            if (cached) return { data: cached as { recent: Score[]; new: Score[]; old: Score[]; best: Score[] } };
 
-        const cookies = await this.scraper.login(segaId, password);
-        if (cookies.err) return cookies;
-        const rawBest = await this.scraper.getBest(cookies.data, this.database);
-        const rawRecent = await this.scraper.getRecent(cookies.data);
-        if (rawRecent.err) return rawRecent;
+            const cookies = await this.scraper.login(segaId, password);
+            if (cookies.err) return cookies;
+            const rawBest = await this.scraper.getBest(cookies.data, this.database);
+            const rawRecent = await this.scraper.getRecent(cookies.data);
+            if (rawRecent.err) return rawRecent;
 
-        const newScores = rawBest.new.map((v) => this.toMaidrawScore(v, "classic")).sort(OngekiNetAdapter.byRating);
-        const oldScores = rawBest.old.map((v) => this.toMaidrawScore(v, "classic")).sort(OngekiNetAdapter.byRating);
-        const allScores = newScores.concat(oldScores);
+            const newScores = rawBest.new.map((v) => this.toMaidrawScore(v, "classic")).sort(OngekiNetAdapter.byRating);
+            const oldScores = rawBest.old.map((v) => this.toMaidrawScore(v, "classic")).sort(OngekiNetAdapter.byRating);
+            const allScores = newScores.concat(oldScores);
 
-        const chartMap = new Map<string, NetScore>();
-        for (const v of rawBest.new.concat(rawBest.old)) {
-            chartMap.set(`${v.name} ${v.difficulty}`, v);
-        }
-        const recentScores = rawRecent.data.map((v) => this.toMaidrawScore(this.recentToNetScore(v, chartMap), "classic"));
+            const chartMap = new Map<string, NetScore>();
+            for (const v of rawBest.new.concat(rawBest.old)) {
+                chartMap.set(`${v.name} ${v.difficulty}`, v);
+            }
+            const recentScores = rawRecent.data.map((v) => this.toMaidrawScore(this.recentToNetScore(v, chartMap), "classic"));
 
-        const best55 = {
-            recent: recentScores.slice(0, 10),
-            new: newScores.slice(0, 15),
-            old: oldScores.slice(0, 30),
-            best: [...allScores].sort(OngekiNetAdapter.byRating).slice(0, 45),
-        };
-        this.cache.put(`best55-${segaId}`, best55, 5 * 60 * 1000);
-        return { data: best55 };
+            const best55 = {
+                recent: recentScores.slice(0, 10),
+                new: newScores.slice(0, 15),
+                old: oldScores.slice(0, 30),
+                best: [...allScores].sort(OngekiNetAdapter.byRating).slice(0, 45),
+            };
+            this.cache.put(`best55-${segaId}`, best55, 5 * 60 * 1000);
+            return { data: best55 };
+        });
     }
 
     private static byRating(a: Score, b: Score) {

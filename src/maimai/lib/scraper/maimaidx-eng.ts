@@ -81,7 +81,7 @@ export class MaimaiDxNetEngScraper extends MaimaiDxNetScraper {
                 } catch {
                     return { err: new UnknownError(`unexpected login status. Did you enter your Sega ID and password correctly?`) };
                 }
-            } else return { err: new UnknownError(`unexpected url location${url && ` [${url?.toString()}](${url?.toString()})`} at login.`) };
+            } else return { err: new UnknownError(`unexpected url location${url && ` ${url?.toString()}`} at login.`) };
 
             if (!location) return { err: new UnknownError("#MLSM62") };
             getTokenLocation = location;
@@ -108,7 +108,7 @@ export class MaimaiDxNetEngScraper extends MaimaiDxNetScraper {
                 return { err: await this.fetchErrorPageError(url, { ...loginCookies, ...this.getSetCookie(res) }) };
             } else
                 return {
-                    err: new UnknownError(`unexpected url location${url && ` [${url?.toString()}](${url?.toString()})`} at verifing token.`),
+                    err: new UnknownError(`unexpected url location${url && ` ${url?.toString()}`} at verifing token.`),
                 };
         }
     }

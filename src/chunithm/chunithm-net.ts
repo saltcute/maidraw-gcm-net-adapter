@@ -1,5 +1,5 @@
 import { Crypto } from "@common/crypto";
-import { AllNetMaintenanceError, FailedToDecryptError } from "@common/error";
+import { AllNetMaintenanceError, type AllNetService, catchNetworkError, FailedToDecryptError } from "@common/error";
 import { CHUNITHM_MAINTENANCE, type MaintenanceSchedule } from "@common/maintenance";
 import type { Chart, Difficulty } from "gcm-database/chunithm";
 import type { Database } from "gcm-database-otogedb/chunithm";
@@ -13,30 +13,32 @@ export class ChunithmNetAdapter extends BaseScoreAdapter implements ChunithmScor
     protected scraper = new ChunithmNetScraper();
 
     public readonly maintenanceSchedule: MaintenanceSchedule = CHUNITHM_MAINTENANCE;
-    protected readonly maintenanceService: "default" | "maimaidx-eng" | "chunithm" = "chunithm";
+    protected readonly netService: AllNetService = "chunithm";
     public get allNetMaintenanceError() {
-        return new AllNetMaintenanceError(this.maintenanceSchedule.getCurrentOrNextWindow(), this.maintenanceService);
+        return new AllNetMaintenanceError(this.maintenanceSchedule.getCurrentOrNextWindow(), this.netService);
     }
 
     async getPlayerInfo(token: string, _type: "new" | "recents") {
-        const maintenance = this.maintenanceSchedule.getCurrentWindow();
-        if (maintenance) return { err: new AllNetMaintenanceError(maintenance, this.maintenanceService) };
-        if (!Crypto.global) Crypto.global = await Crypto.new();
-        const decrypted = await Crypto.global.decrypt(token);
-        if (!decrypted) return { err: new FailedToDecryptError() };
-        const { segaId, password } = decrypted;
-        const cached = await this.cache.get(`profile-${segaId}`);
-        if (cached) return { data: cached as { name: string; rating: number } };
-        const cookies = await this.scraper.login(segaId, password);
-        if (cookies.err) return cookies;
-        const profile = await this.scraper.getProfile(cookies.data);
-        if (profile.err) return profile;
-        const res = {
-            name: profile.data.name,
-            rating: profile.data.rating,
-        };
-        this.cache.put(`profile-${segaId}`, res, 5 * 60 * 1000);
-        return { data: res };
+        return catchNetworkError(this.netService, async () => {
+            const maintenance = this.maintenanceSchedule.getCurrentWindow();
+            if (maintenance) return { err: new AllNetMaintenanceError(maintenance, this.netService) };
+            if (!Crypto.global) Crypto.global = await Crypto.new();
+            const decrypted = await Crypto.global.decrypt(token);
+            if (!decrypted) return { err: new FailedToDecryptError() };
+            const { segaId, password } = decrypted;
+            const cached = await this.cache.get(`profile-${segaId}`);
+            if (cached) return { data: cached as { name: string; rating: number } };
+            const cookies = await this.scraper.login(segaId, password);
+            if (cookies.err) return cookies;
+            const profile = await this.scraper.getProfile(cookies.data);
+            if (profile.err) return profile;
+            const res = {
+                name: profile.data.name,
+                rating: profile.data.rating,
+            };
+            this.cache.put(`profile-${segaId}`, res, 5 * 60 * 1000);
+            return { data: res };
+        });
     }
     async getPlayerProfilePicture(_token: string) {
         return { err: new FailedToFetchError("maidraw.adapter.gcm-net", "profile picture", "Unsupported") };
@@ -57,59 +59,63 @@ export class ChunithmNetAdapter extends BaseScoreAdapter implements ChunithmScor
     }
 
     async getPlayerBest50(token: string): Promise<DataOrError<{ new: Score[]; old: Score[]; best?: Score[] }>> {
-        const maintenance = this.maintenanceSchedule.getCurrentWindow();
-        if (maintenance) return { err: new AllNetMaintenanceError(maintenance, this.maintenanceService) };
-        if (!Crypto.global) Crypto.global = await Crypto.new();
-        const decrypted = await Crypto.global.decrypt(token);
-        if (!decrypted) return { err: new FailedToDecryptError() };
-        const { segaId, password } = decrypted;
+        return catchNetworkError(this.netService, async () => {
+            const maintenance = this.maintenanceSchedule.getCurrentWindow();
+            if (maintenance) return { err: new AllNetMaintenanceError(maintenance, this.netService) };
+            if (!Crypto.global) Crypto.global = await Crypto.new();
+            const decrypted = await Crypto.global.decrypt(token);
+            if (!decrypted) return { err: new FailedToDecryptError() };
+            const { segaId, password } = decrypted;
 
-        const cached = await this.cache.get(`best50-${segaId}`);
-        if (cached) return { data: cached as { new: Score[]; old: Score[]; best?: Score[] } };
+            const cached = await this.cache.get(`best50-${segaId}`);
+            if (cached) return { data: cached as { new: Score[]; old: Score[]; best?: Score[] } };
 
-        const cookies = await this.scraper.login(segaId, password);
-        if (cookies.err) return cookies;
-        const rawBest = await this.scraper.getBest(cookies.data, this.database);
-        const newScores = rawBest.new.map((v) => this.toMaidrawScore(v)).sort(ChunithmNetAdapter.byRating);
-        const oldScores = rawBest.old.map((v) => this.toMaidrawScore(v)).sort(ChunithmNetAdapter.byRating);
-        const best50 = {
-            new: newScores.slice(0, 20),
-            old: oldScores.slice(0, 30),
-        };
-        const b50 = {
-            ...best50,
-            best: best50.new.concat(best50.old).sort(ChunithmNetAdapter.byRating),
-        };
-        this.cache.put(`best50-${segaId}`, b50, 5 * 60 * 1000);
-        return { data: b50 };
+            const cookies = await this.scraper.login(segaId, password);
+            if (cookies.err) return cookies;
+            const rawBest = await this.scraper.getBest(cookies.data, this.database);
+            const newScores = rawBest.new.map((v) => this.toMaidrawScore(v)).sort(ChunithmNetAdapter.byRating);
+            const oldScores = rawBest.old.map((v) => this.toMaidrawScore(v)).sort(ChunithmNetAdapter.byRating);
+            const best50 = {
+                new: newScores.slice(0, 20),
+                old: oldScores.slice(0, 30),
+            };
+            const b50 = {
+                ...best50,
+                best: best50.new.concat(best50.old).sort(ChunithmNetAdapter.byRating),
+            };
+            this.cache.put(`best50-${segaId}`, b50, 5 * 60 * 1000);
+            return { data: b50 };
+        });
     }
 
     async getPlayerRecent40(token: string): Promise<DataOrError<{ recent: Score[]; best: Score[] }>> {
-        const maintenance = this.maintenanceSchedule.getCurrentWindow();
-        if (maintenance) return { err: new AllNetMaintenanceError(maintenance, this.maintenanceService) };
-        if (!Crypto.global) Crypto.global = await Crypto.new();
-        const decrypted = await Crypto.global.decrypt(token);
-        if (!decrypted) return { err: new FailedToDecryptError() };
-        const { segaId, password } = decrypted;
+        return catchNetworkError(this.netService, async () => {
+            const maintenance = this.maintenanceSchedule.getCurrentWindow();
+            if (maintenance) return { err: new AllNetMaintenanceError(maintenance, this.netService) };
+            if (!Crypto.global) Crypto.global = await Crypto.new();
+            const decrypted = await Crypto.global.decrypt(token);
+            if (!decrypted) return { err: new FailedToDecryptError() };
+            const { segaId, password } = decrypted;
 
-        const cached = await this.cache.get(`recent40-${segaId}`);
-        if (cached) return { data: cached as { recent: Score[]; best: Score[] } };
+            const cached = await this.cache.get(`recent40-${segaId}`);
+            if (cached) return { data: cached as { recent: Score[]; best: Score[] } };
 
-        const cookies = await this.scraper.login(segaId, password);
-        if (cookies.err) return cookies;
-        const rawBest = await this.scraper.getBest(cookies.data, this.database);
-        const rawRecent = await this.scraper.getRecent(cookies.data, this.database);
-        if (rawRecent.err) return rawRecent;
+            const cookies = await this.scraper.login(segaId, password);
+            if (cookies.err) return cookies;
+            const rawBest = await this.scraper.getBest(cookies.data, this.database);
+            const rawRecent = await this.scraper.getRecent(cookies.data, this.database);
+            if (rawRecent.err) return rawRecent;
 
-        const best = rawBest.new
-            .concat(rawBest.old)
-            .map((v) => this.toMaidrawScore(v))
-            .sort(ChunithmNetAdapter.byRating)
-            .slice(0, 30);
-        const recent = rawRecent.data.map((v) => this.toMaidrawScore(v)).slice(0, 10);
-        const recent40 = { recent, best };
-        this.cache.put(`recent40-${segaId}`, recent40, 5 * 60 * 1000);
-        return { data: recent40 };
+            const best = rawBest.new
+                .concat(rawBest.old)
+                .map((v) => this.toMaidrawScore(v))
+                .sort(ChunithmNetAdapter.byRating)
+                .slice(0, 30);
+            const recent = rawRecent.data.map((v) => this.toMaidrawScore(v)).slice(0, 10);
+            const recent40 = { recent, best };
+            this.cache.put(`recent40-${segaId}`, recent40, 5 * 60 * 1000);
+            return { data: recent40 };
+        });
     }
 
     private static byRating(a: Score, b: Score) {

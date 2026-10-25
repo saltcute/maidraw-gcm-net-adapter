@@ -17,8 +17,10 @@ export class BaseGcmError extends BaseError {
 
 const allNetServicesMap = {
     default: "maimaiでらっくすNET, CHUNITHM-NET, or オンゲキ-NET",
+    maimaidx: "maimaiでらっくすNET",
     "maimaidx-eng": "maimai DX NET",
     chunithm: "CHUNITHM-NET",
+    ongeki: "オンゲキ-NET",
 };
 export type AllNetService = keyof typeof allNetServicesMap;
 
@@ -55,7 +57,7 @@ export class AllNetUnscheduledMaintenanceError extends BaseGcmError {
     private static content(service: AllNetService) {
         return `The ALL.Net service is currently under unscheduled maintenance. You cannot use ALL.Net services, including ${allNetServicesMap[service]}, during the maintenance.
 
-Please refer to official announcement(s) from Sega for more information.`;
+Please refer to the official announcement(s) from Sega for more information.`;
     }
     public getDiscordMarkdownContent() {
         return AllNetUnscheduledMaintenanceError.content(this.service);
@@ -77,5 +79,32 @@ export class FailedToDecryptError extends BaseGcmError {
 export class FailedToAuthenticateError extends BaseGcmError {
     constructor() {
         super("failed-to-authenticate", "Failed to authenticate using provided credentials");
+    }
+}
+
+export class NetworkError extends BaseGcmError {
+    constructor(service: AllNetService, detail?: string) {
+        super(
+            "network-error",
+            `Failed to connect to ${allNetServicesMap[service]}. It may be down or under maintenance. Please try again later.${detail ? ` More info: ${detail}` : ""}`,
+        );
+    }
+}
+
+/** Whether `e` is a transport failure thrown by undici's `fetch` or `Response` body readers. */
+function isNetworkError(e: unknown): e is Error {
+    if (!(e instanceof Error)) return false;
+    if (e.name === "AbortError" || e.name === "TimeoutError") return true;
+    return e instanceof TypeError && (e.message === "fetch failed" || e.message === "terminated");
+}
+
+/** Return network failures as a `NetworkError` instead of letting them reject; other errors are rethrown. */
+export async function catchNetworkError<T>(service: AllNetService, fn: () => Promise<T>): Promise<T | { err: NetworkError }> {
+    try {
+        return await fn();
+    } catch (e) {
+        if (!isNetworkError(e)) throw e;
+        const cause = e.cause as { code?: string; message?: string } | undefined;
+        return { err: new NetworkError(service, cause?.code ?? cause?.message ?? e.message) };
     }
 }

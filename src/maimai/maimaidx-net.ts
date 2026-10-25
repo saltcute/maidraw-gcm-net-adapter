@@ -1,5 +1,5 @@
 import { Crypto } from "@common/crypto";
-import { AllNetMaintenanceError, FailedToDecryptError } from "@common/error";
+import { AllNetMaintenanceError, type AllNetService, catchNetworkError, FailedToDecryptError } from "@common/error";
 import { ALL_NET_MAINTENANCE, type MaintenanceSchedule } from "@common/maintenance";
 import { Difficulty, Type } from "gcm-database/maimai";
 import type { Database } from "gcm-database-otogedb/maimai";
@@ -13,32 +13,34 @@ export class MaimaiDxNetAdapter extends BaseScoreAdapter implements MaimaiScoreA
     protected scraper = new MaimaiDxNetScraper();
 
     public readonly maintenanceSchedule: MaintenanceSchedule = ALL_NET_MAINTENANCE;
-    protected readonly maintenanceService: "default" | "maimaidx-eng" | "chunithm" = "default";
+    protected readonly netService: AllNetService = "maimaidx";
     public get allNetMaintenanceError() {
-        return new AllNetMaintenanceError(this.maintenanceSchedule.getCurrentOrNextWindow(), this.maintenanceService);
+        return new AllNetMaintenanceError(this.maintenanceSchedule.getCurrentOrNextWindow(), this.netService);
     }
 
     async getPlayerInfo(token: string) {
-        const maintenance = this.maintenanceSchedule.getCurrentWindow();
-        if (maintenance) return { err: new AllNetMaintenanceError(maintenance, this.maintenanceService) };
-        if (!Crypto.global) Crypto.global = await Crypto.new();
-        const decrypted = await Crypto.global.decrypt(token);
-        if (!decrypted) return { err: new FailedToDecryptError() };
-        const { segaId, password } = decrypted;
-        const cached = await this.cache.get(`profile-${segaId}`);
-        if (cached) return { data: cached };
-        const cookies = await this.scraper.login(segaId, password);
-        if (cookies.err) return cookies;
-        const b50 = await this.getPlayerBest50(token);
-        if (b50.err) return b50;
-        const profile = await this.scraper.getProfile(cookies.data);
-        if (profile.err) return profile;
-        const res = {
-            name: profile.data.name,
-            rating: b50.data.new.concat(b50.data.old).reduce((a, b) => a + Math.trunc(b.dxRating), 0),
-        };
-        this.cache.put(`profile-${segaId}`, res, 5 * 60 * 1000);
-        return { data: res };
+        return catchNetworkError(this.netService, async () => {
+            const maintenance = this.maintenanceSchedule.getCurrentWindow();
+            if (maintenance) return { err: new AllNetMaintenanceError(maintenance, this.netService) };
+            if (!Crypto.global) Crypto.global = await Crypto.new();
+            const decrypted = await Crypto.global.decrypt(token);
+            if (!decrypted) return { err: new FailedToDecryptError() };
+            const { segaId, password } = decrypted;
+            const cached = await this.cache.get(`profile-${segaId}`);
+            if (cached) return { data: cached };
+            const cookies = await this.scraper.login(segaId, password);
+            if (cookies.err) return cookies;
+            const b50 = await this.getPlayerBest50(token);
+            if (b50.err) return b50;
+            const profile = await this.scraper.getProfile(cookies.data);
+            if (profile.err) return profile;
+            const res = {
+                name: profile.data.name,
+                rating: b50.data.new.concat(b50.data.old).reduce((a, b) => a + Math.trunc(b.dxRating), 0),
+            };
+            this.cache.put(`profile-${segaId}`, res, 5 * 60 * 1000);
+            return { data: res };
+        });
     }
     async getPlayerProfilePicture(_token: string) {
         return { err: new FailedToFetchError("maidraw.adapter.gcm-net", "profile picture", "Unsupported") };
@@ -75,21 +77,23 @@ export class MaimaiDxNetAdapter extends BaseScoreAdapter implements MaimaiScoreA
      * Every score of the player, scraped once and shared by every method for a while.
      */
     private async getAllScores(token: string): Promise<DataOrError<NetScore[]>> {
-        const maintenance = this.maintenanceSchedule.getCurrentWindow();
-        if (maintenance) return { err: new AllNetMaintenanceError(maintenance, this.maintenanceService) };
-        if (!Crypto.global) Crypto.global = await Crypto.new();
-        const decrypted = await Crypto.global.decrypt(token);
-        if (!decrypted) return { err: new FailedToDecryptError() };
-        const { segaId, password } = decrypted;
+        return catchNetworkError(this.netService, async () => {
+            const maintenance = this.maintenanceSchedule.getCurrentWindow();
+            if (maintenance) return { err: new AllNetMaintenanceError(maintenance, this.netService) };
+            if (!Crypto.global) Crypto.global = await Crypto.new();
+            const decrypted = await Crypto.global.decrypt(token);
+            if (!decrypted) return { err: new FailedToDecryptError() };
+            const { segaId, password } = decrypted;
 
-        const cached = await this.cache.get(`all-scores-${segaId}`);
-        if (cached) return { data: cached as NetScore[] };
+            const cached = await this.cache.get(`all-scores-${segaId}`);
+            if (cached) return { data: cached as NetScore[] };
 
-        const cookies = await this.scraper.login(segaId, password);
-        if (cookies.err) return cookies;
-        const scores = await this.scraper.getAllScores(cookies.data, this.database);
-        this.cache.put(`all-scores-${segaId}`, scores, 5 * 60 * 1000);
-        return { data: scores };
+            const cookies = await this.scraper.login(segaId, password);
+            if (cookies.err) return cookies;
+            const scores = await this.scraper.getAllScores(cookies.data, this.database);
+            this.cache.put(`all-scores-${segaId}`, scores, 5 * 60 * 1000);
+            return { data: scores };
+        });
     }
 
     async getPlayerBest50(token: string): Promise<DataOrError<{ new: Score[]; old: Score[] }>> {
