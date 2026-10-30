@@ -8,7 +8,7 @@ import { ChunithmNetScraper, type Cookie } from "./chunithm";
 export class ChunithmNetEngScraper extends ChunithmNetScraper {
     protected readonly origin = "https://chunithm-net-eng.com/";
     protected readonly mobile = "mobile";
-    protected readonly newScoreVersion = 245;
+    protected readonly newScoreVersion = 250;
 
     protected cache = new Cache("maidraw/adapter/chunithm-net-eng-scraper");
     public async login(username: string, password: string): Promise<DataOrError<Cookie>> {
