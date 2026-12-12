@@ -1,9 +1,9 @@
 import { Crypto } from "@common/crypto";
 import { AllNetMaintenanceError, type AllNetService, catchNetworkError, FailedToDecryptError } from "@common/error";
 import { ALL_NET_MAINTENANCE, type MaintenanceSchedule } from "@common/maintenance";
-import { type Chart, type Difficulty, LunaticType } from "gcm-database/ongeki";
+import { type Chart, Difficulty, LunaticType } from "gcm-database/ongeki";
 import type { Database } from "gcm-database-otogedb/ongeki";
-import { BaseScoreAdapter, type DataOrError, FailedToFetchError } from "maidraw";
+import { BaseScoreAdapter, type DataOrError } from "maidraw";
 import { AchievementTypes, BellLamp, ComboLamp, type OngekiScoreAdapter, type Score } from "maidraw/ongeki";
 import { ONGEKIRating } from "rg-stats";
 import { OngekiNetScraper } from "./lib/scraper/ongeki";
@@ -40,11 +40,32 @@ export class OngekiNetAdapter extends BaseScoreAdapter implements OngekiScoreAda
             return { data: res };
         });
     }
-    async getPlayerProfilePicture(_token: string) {
-        return { err: new FailedToFetchError("maidraw.adapter.gcm-net", "profile picture", "Unsupported") };
+    async getPlayerProfilePicture(token: string): Promise<DataOrError<Buffer>> {
+        return catchNetworkError(this.netService, async () => {
+            const maintenance = this.maintenanceSchedule.getCurrentWindow();
+            if (maintenance) return { err: new AllNetMaintenanceError(maintenance, this.netService) };
+            if (!Crypto.global) Crypto.global = await Crypto.new();
+            const decrypted = await Crypto.global.decrypt(token);
+            if (!decrypted) return { err: new FailedToDecryptError() };
+            const { segaId, password } = decrypted;
+            const cached = await this.cache.get(`profile-picture-${segaId}`);
+            if (cached) return { data: cached as Buffer };
+            const cookies = await this.scraper.login(segaId, password);
+            if (cookies.err) return cookies;
+            const picture = await this.scraper.getProfilePicture(cookies.data);
+            if (picture.err) return picture;
+            this.cache.put(`profile-picture-${segaId}`, picture.data, 30 * 60 * 1000);
+            return picture;
+        });
     }
-    async getPlayerScore(_token: string, _chartIdentifier: string) {
-        return { err: new FailedToFetchError("maidraw.adapter.gcm-net", "score", "Unsupported") };
+    async getPlayerScore(token: string, chartIdentifier: string): Promise<DataOrError<Record<Difficulty, Score | null>>> {
+        const { data: scores, err } = await this.getAllScores(token);
+        if (err) return { err };
+        const res = Object.fromEntries(Object.values(Difficulty).map((difficulty) => [difficulty, null])) as Record<Difficulty, Score | null>;
+        for (const score of scores) {
+            if (score.dbChart?.identifier === chartIdentifier) res[score.dbChart.difficulty] = this.toMaidrawScore(score, "refresh");
+        }
+        return { data: res };
     }
     private database: Database;
     constructor({
@@ -58,7 +79,10 @@ export class OngekiNetAdapter extends BaseScoreAdapter implements OngekiScoreAda
         this.database = database;
     }
 
-    async getPlayerBest60(token: string): Promise<DataOrError<{ new: Score[]; old: Score[]; plat: Score[]; best: Score[] }>> {
+    /**
+     * Every score of the player, scraped once and shared by every method for a while.
+     */
+    private async getAllScores(token: string): Promise<DataOrError<NetScore[]>> {
         return catchNetworkError(this.netService, async () => {
             const maintenance = this.maintenanceSchedule.getCurrentWindow();
             if (maintenance) return { err: new AllNetMaintenanceError(maintenance, this.netService) };
@@ -67,16 +91,26 @@ export class OngekiNetAdapter extends BaseScoreAdapter implements OngekiScoreAda
             if (!decrypted) return { err: new FailedToDecryptError() };
             const { segaId, password } = decrypted;
 
-            const cached = await this.cache.get(`best60-${segaId}`);
-            if (cached) return { data: cached as { new: Score[]; old: Score[]; plat: Score[]; best: Score[] } };
+            const cached = await this.cache.get(`all-scores-${segaId}`);
+            if (cached) return { data: cached as NetScore[] };
 
             const cookies = await this.scraper.login(segaId, password);
             if (cookies.err) return cookies;
-            const rawBest = await this.scraper.getBest(cookies.data, this.database);
-            const newScores = rawBest.new.map((v) => this.toMaidrawScore(v, "refresh")).sort(OngekiNetAdapter.byRating);
-            const oldScores = rawBest.old.map((v) => this.toMaidrawScore(v, "refresh")).sort(OngekiNetAdapter.byRating);
-            const allScores = newScores.concat(oldScores);
-            const best60 = {
+            const scores = await this.scraper.getAllScores(cookies.data, this.database);
+            this.cache.put(`all-scores-${segaId}`, scores, 5 * 60 * 1000);
+            return { data: scores };
+        });
+    }
+
+    async getPlayerBest60(token: string): Promise<DataOrError<{ new: Score[]; old: Score[]; plat: Score[]; best: Score[] }>> {
+        const { data: scores, err } = await this.getAllScores(token);
+        if (err) return { err };
+        const rawBest = this.scraper.splitBest(scores);
+        const newScores = rawBest.new.map((v) => this.toMaidrawScore(v, "refresh")).sort(OngekiNetAdapter.byRating);
+        const oldScores = rawBest.old.map((v) => this.toMaidrawScore(v, "refresh")).sort(OngekiNetAdapter.byRating);
+        const allScores = newScores.concat(oldScores);
+        return {
+            data: {
                 new: newScores.slice(0, 15),
                 old: oldScores.slice(0, 50),
                 plat: allScores
@@ -84,10 +118,8 @@ export class OngekiNetAdapter extends BaseScoreAdapter implements OngekiScoreAda
                     .sort(OngekiNetAdapter.byStarRating)
                     .slice(0, 50),
                 best: [...allScores].sort(OngekiNetAdapter.byRating).slice(0, 60),
-            };
-            this.cache.put(`best60-${segaId}`, best60, 5 * 60 * 1000);
-            return { data: best60 };
-        });
+            },
+        };
     }
 
     async getPlayerBest55(token: string): Promise<DataOrError<{ recent: Score[]; new: Score[]; old: Score[]; best: Score[] }>> {
@@ -102,9 +134,11 @@ export class OngekiNetAdapter extends BaseScoreAdapter implements OngekiScoreAda
             const cached = await this.cache.get(`best55-${segaId}`);
             if (cached) return { data: cached as { recent: Score[]; new: Score[]; old: Score[]; best: Score[] } };
 
+            const netScores = await this.getAllScores(token);
+            if (netScores.err) return netScores;
+            const rawBest = this.scraper.splitBest(netScores.data);
             const cookies = await this.scraper.login(segaId, password);
             if (cookies.err) return cookies;
-            const rawBest = await this.scraper.getBest(cookies.data, this.database);
             const rawRecent = await this.scraper.getRecent(cookies.data);
             if (rawRecent.err) return rawRecent;
 

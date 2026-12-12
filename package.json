@@ -43,7 +43,7 @@
         "string-similarity": "^4.0.4"
     },
     "peerDependencies": {
-        "maidraw": "^0.13.9"
+        "maidraw": "^0.13.20"
     },
     "devDependencies": {
         "@biomejs/biome": "2.5.0",

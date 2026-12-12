@@ -42,8 +42,23 @@ export class MaimaiDxNetAdapter extends BaseScoreAdapter implements MaimaiScoreA
             return { data: res };
         });
     }
-    async getPlayerProfilePicture(_token: string) {
-        return { err: new FailedToFetchError("maidraw.adapter.gcm-net", "profile picture", "Unsupported") };
+    async getPlayerProfilePicture(token: string): Promise<DataOrError<Buffer>> {
+        return catchNetworkError(this.netService, async () => {
+            const maintenance = this.maintenanceSchedule.getCurrentWindow();
+            if (maintenance) return { err: new AllNetMaintenanceError(maintenance, this.netService) };
+            if (!Crypto.global) Crypto.global = await Crypto.new();
+            const decrypted = await Crypto.global.decrypt(token);
+            if (!decrypted) return { err: new FailedToDecryptError() };
+            const { segaId, password } = decrypted;
+            const cached = await this.cache.get(`profile-picture-${segaId}`);
+            if (cached) return { data: cached as Buffer };
+            const cookies = await this.scraper.login(segaId, password);
+            if (cookies.err) return cookies;
+            const picture = await this.scraper.getProfilePicture(cookies.data);
+            if (picture.err) return picture;
+            this.cache.put(`profile-picture-${segaId}`, picture.data, 30 * 60 * 1000);
+            return picture;
+        });
     }
     async getPlayerScore(token: string, chartIdentifier: string): Promise<DataOrError<Record<Difficulty, Score | null>>> {
         const { data: scores, err } = await this.getPlayerScores(token, [chartIdentifier]);

@@ -305,13 +305,22 @@ ${errorMsg}`,
         return version >= this.newScoreVersion;
     }
 
-    public async getBest(cookies: Record<string, string>, database: Database) {
+    /**
+     * Every score of the player on the basic to the ultima difficulty, matched with a chart of the database when possible.
+     */
+    public async getAllScores(cookies: Record<string, string>, database: Database) {
         const scores: NetScore[] = [];
         for (const difficulty of [Difficulty.BASIC, Difficulty.ADVANCED, Difficulty.EXPERT, Difficulty.MASTER, Difficulty.ULTIMA]) {
             const { data, err } = await this.getScores(difficulty, cookies, database);
             if (err) continue;
             scores.push(...data);
         }
+        return scores;
+    }
+    /**
+     * Split scores into the scores of the new and the old charts, by the version a chart was added in.
+     */
+    public splitBest(scores: NetScore[]) {
         return {
             new: scores.filter((v) => this.isNewVersion(v)),
             old: scores.filter((v) => !this.isNewVersion(v)),
@@ -389,5 +398,34 @@ ${errorMsg}`,
                 .join(""),
         );
         return { data: { name, rating } };
+    }
+
+    protected async fetchImage(src: string, base: URL, cookies: Record<string, string>): Promise<DataOrError<Buffer>> {
+        const res = await this.fetch(new URL(src, base), {
+            headers: {
+                cookie: this.cookieHeader(cookies),
+                referer: base.toString(),
+            },
+        });
+        if (!res.ok) return { err: new FailedToFetchError("maidraw.adapter.gcm-net.chunithm-scraper", "profile picture") };
+        return { data: Buffer.from(await res.arrayBuffer()) };
+    }
+    /**
+     * The character the player has set on CHUNITHM-NET's home page.
+     */
+    public async getProfilePicture(cookies: Record<string, string>): Promise<DataOrError<Buffer>> {
+        const home = this.url("home/");
+        const res = await this.fetch(home, {
+            headers: {
+                cookie: this.cookieHeader(cookies),
+                referer: home.toString(),
+            },
+        });
+        if (!res.ok) return { err: new FailedToFetchError("maidraw.adapter.gcm-net.chunithm-scraper", "profile") };
+
+        const $ = Cheerio.load(await res.text());
+        const src = $("div.player_chara img").attr("src");
+        if (!src) return { err: new FailedToFetchError("maidraw.adapter.gcm-net.chunithm-scraper", "profile picture", "Not found") };
+        return this.fetchImage(src, home, cookies);
     }
 }

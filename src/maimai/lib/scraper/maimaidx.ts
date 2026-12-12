@@ -319,6 +319,39 @@ ${errorMsg}`,
         const rating = parseInt($("div.main_wrapper div.see_through_block div.rating_block").text(), 10);
         return { data: { name, rating } };
     }
+
+    protected async fetchImage(src: string, base: URL, cookies: Record<string, string>): Promise<DataOrError<Buffer>> {
+        const res = await this.fetch(new URL(src, base), {
+            headers: {
+                cookie: Object.entries(cookies)
+                    .map(([k, v]) => `${k}=${v}`)
+                    .join("; "),
+                referer: base.toString(),
+            },
+        });
+        if (!res.ok) return { err: new FailedToFetchError("maidraw.adapter.gcm-net.maimaidx-scraper", "profile picture") };
+        return { data: Buffer.from(await res.arrayBuffer()) };
+    }
+    /**
+     * The icon the player has set on maimai DX NET's home page.
+     */
+    public async getProfilePicture(cookies: Record<string, string>): Promise<DataOrError<Buffer>> {
+        const home = new URL("/maimai-mobile/home/", this.origin);
+        const res = await this.fetch(home, {
+            headers: {
+                cookie: Object.entries(cookies)
+                    .map(([k, v]) => `${k}=${v}`)
+                    .join("; "),
+                referer: home.toString(),
+            },
+        });
+        if (!res.ok) return { err: new FailedToFetchError("maidraw.adapter.gcm-net.maimaidx-scraper", "profile") };
+
+        const $ = Cheerio.load(await res.text());
+        const src = $("div.main_wrapper img[src*='/img/Icon/']").first().attr("src");
+        if (!src) return { err: new FailedToFetchError("maidraw.adapter.gcm-net.maimaidx-scraper", "profile picture", "Not found") };
+        return this.fetchImage(src, home, cookies);
+    }
     public async getCharts(level: number, cookies: Record<string, string>) {
         const res = await this.fetch(new URL(`/maimai-mobile/record/musicLevel/search/?level=${level}`, this.origin), {
             headers: {
