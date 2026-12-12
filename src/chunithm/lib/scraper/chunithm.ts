@@ -295,9 +295,10 @@ ${errorMsg}`,
         "X-VERSE": 240,
         "X-VERSE-X": 245,
         // biome-ignore lint/style/useNamingConvention: game version names
-        MATE: 250,
+        Mate: 250,
+        "Mate PLUS": 255,
     };
-    protected readonly newScoreVersion: number = 250;
+    protected readonly newScoreVersion: number = 255;
     private isNewVersion(score: NetScore) {
         if (!score.dbChart) return true;
         const version = this.versionMap[score.dbChart.optionalData.gameVersion];
