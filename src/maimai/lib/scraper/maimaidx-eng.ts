@@ -1,4 +1,5 @@
 import { AllNetUnscheduledMaintenanceError, BaseGcmError, UnknownError } from "@common/error";
+import { followGatewayRedirects, GATEWAY_ORIGIN, redactUrl } from "@common/gateway";
 import { Cache } from "@saltcute/cache";
 import * as Cheerio from "cheerio";
 import type { DataOrError } from "maidraw";
@@ -52,24 +53,20 @@ export class MaimaiDxNetEngScraper extends MaimaiDxNetScraper {
                 redirect: "manual",
             });
 
-            const location = res.headers.get("location");
-            const url = location ? new URL(location) : null;
+            const hop = await followGatewayRedirects(res, loginCookies, this.userAgent);
+            loginCookies = hop.cookies;
+            const url = hop.location;
+            const location = url?.toString();
             if (url?.pathname.startsWith("/maimai-mobile/error")) {
-                return { err: await this.fetchErrorPageError(url, { ...loginCookies, ...this.getSetCookie(res) }) };
+                return { err: await this.fetchErrorPageError(url, loginCookies) };
             } else if (url?.pathname.startsWith("/maimai-mobile")) {
-                loginCookies = {
-                    ...loginCookies,
-                    ...this.getSetCookie(res),
-                };
+                // Landed on the game site with an SSID; verified below.
             } else if (url?.pathname.includes("/common_auth/login")) {
                 try {
                     const intlErrorPage = await this.fetch(url, {
                         headers: {
-                            referer: "https://lng-tgk-aime-gw.am-all.net/",
-                            cookie: Object.entries({
-                                ...loginCookies,
-                                ...this.getSetCookie(res),
-                            })
+                            referer: GATEWAY_ORIGIN,
+                            cookie: Object.entries(loginCookies)
                                 .map(([k, v]) => `${k}=${v}`)
                                 .join("; "),
                         },
@@ -81,7 +78,7 @@ export class MaimaiDxNetEngScraper extends MaimaiDxNetScraper {
                 } catch {
                     return { err: new UnknownError(`unexpected login status. Did you enter your Sega ID and password correctly?`) };
                 }
-            } else return { err: new UnknownError(`unexpected url location${url && ` ${url?.toString()}`} at login.`) };
+            } else return { err: new UnknownError(`unexpected url location${url && ` ${redactUrl(url)}`} at login.`) };
 
             if (!location) return { err: new UnknownError("#MLSM62") };
             getTokenLocation = location;
@@ -108,7 +105,7 @@ export class MaimaiDxNetEngScraper extends MaimaiDxNetScraper {
                 return { err: await this.fetchErrorPageError(url, { ...loginCookies, ...this.getSetCookie(res) }) };
             } else
                 return {
-                    err: new UnknownError(`unexpected url location${url && ` ${url?.toString()}`} at verifing token.`),
+                    err: new UnknownError(`unexpected url location${url && ` ${redactUrl(url)}`} at verifing token.`),
                 };
         }
     }

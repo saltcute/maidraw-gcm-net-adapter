@@ -1,4 +1,5 @@
 import { AllNetUnscheduledMaintenanceError, BaseGcmError, UnknownError } from "@common/error";
+import { followGatewayRedirects, GATEWAY_ORIGIN, redactUrl } from "@common/gateway";
 import { Cache } from "@saltcute/cache";
 import * as Cheerio from "cheerio";
 import type { DataOrError } from "maidraw";
@@ -52,32 +53,26 @@ export class ChunithmNetEngScraper extends ChunithmNetScraper {
                 redirect: "manual",
             });
 
-            const location = res.headers.get("location");
-            const url = location ? new URL(location) : null;
+            const hop = await followGatewayRedirects(res, gatewayCookies, this.userAgent);
+            gatewayCookies = hop.cookies;
+            const url = hop.location;
+            const location = url?.toString();
             if (url?.pathname.includes("/error")) {
                 return { err: await this.fetchErrorPageError(url, cookies) };
             } else if (url?.pathname.startsWith("/mobile")) {
-                gatewayCookies = {
-                    ...gatewayCookies,
-                    ...this.getSetCookie(res),
-                };
+                // Landed on the game site with an SSID; verified below.
             } else if (url?.pathname.includes("/common_auth/login")) {
                 const intlErrorPage = await this.fetch(url, {
                     headers: {
-                        referer: "https://lng-tgk-aime-gw.am-all.net/",
-                        cookie: Object.entries({
-                            ...gatewayCookies,
-                            ...this.getSetCookie(res),
-                        })
-                            .map(([k, v]) => `${k}=${v}`)
-                            .join("; "),
+                        referer: GATEWAY_ORIGIN,
+                        cookie: this.cookieHeader(gatewayCookies),
                     },
                 });
                 const $ = Cheerio.load(await intlErrorPage.text());
                 const errorText = $("#error-ui").text();
                 if (!errorText) throw "";
                 return { err: new BaseGcmError("aime-auth-error", `failed to login. ${errorText}`) };
-            } else return { err: new UnknownError(`unexpected url location${url && ` ${url?.toString()}`} at login.`) };
+            } else return { err: new UnknownError(`unexpected url location${url && ` ${redactUrl(url)}`} at login.`) };
 
             if (!location) return { err: new UnknownError(`#CLSC64`) };
             getTokenLocation = location;
@@ -104,7 +99,7 @@ export class ChunithmNetEngScraper extends ChunithmNetScraper {
                 return { err: await this.fetchErrorPageError(url, { ...cookies, ...this.getSetCookie(res) }) };
             } else
                 return {
-                    err: new UnknownError(`unexpected url location${url && ` ${url?.toString()}`} at verifing token.`),
+                    err: new UnknownError(`unexpected url location${url && ` ${redactUrl(url)}`} at verifing token.`),
                 };
         }
     }
